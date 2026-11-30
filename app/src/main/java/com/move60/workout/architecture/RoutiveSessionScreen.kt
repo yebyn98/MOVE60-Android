@@ -335,6 +335,7 @@ private fun CardioInputSheet(
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.testTag("routive_cardio_error_${e.id}"))
                     }
+                }
             }
             }
             if (page == "input") {
