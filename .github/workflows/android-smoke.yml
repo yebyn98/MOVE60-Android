@@ -69,6 +69,8 @@ jobs:
             bash scripts/smoke-android.sh
             # Required phone instrumentation now runs in the same clean phone-only emulator.
             bash scripts/smoke-phone-features.sh
+            # P06 four focused responsive cases run after the full default suite.
+            bash scripts/smoke-p06-responsive.sh
       - name: Upload emulator notification screenshot and test evidence
         if: always()
         uses: actions/upload-artifact@v4
