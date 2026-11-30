@@ -263,13 +263,16 @@ private fun CardioInputSheet(
         onDismissRequest = { discardDraft() },
         modifier = Modifier.testTag("routive_cardio_sheet_${e.id}")
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
+        // Keep Save/Cancel visible above the IME. Only the form fields scroll.
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
             when (page) {
                 "intro" -> {
                     Text("기구 수치 기록", style = MaterialTheme.typography.titleLarge)
@@ -332,28 +335,31 @@ private fun CardioInputSheet(
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.testTag("routive_cardio_error_${e.id}"))
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Move60Button(
-                            onClick = { discardDraft() }, primary = false,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("routive_cardio_cancel_${e.id}")
-                        ) { Text("취소") }
-                        Move60Button(
-                            onClick = {
-                                val typed = c.metrics.associateWith { values[it.key].orEmpty() }
-                                when (val result = vm.saveCardioInput(e.name, typed)) {
-                                    is CardioSaveResult.Saved -> discardDraft()
-                                    is CardioSaveResult.Rejected -> saveError = when (result.reason) {
-                                        CardioSaveResult.Reason.NO_VALUE -> "저장하려면 값을 하나 이상 입력해 주세요."
-                                        CardioSaveResult.Reason.INVALID_VALUE -> "0 이상의 올바른 숫자를 입력해 주세요."
-                                        CardioSaveResult.Reason.NOT_CARDIO_STAGE -> "유산소 단계에서만 입력할 수 있어요."
-                                        else -> "저장하지 못했어요. 다시 시도해 주세요."
-                                    }
+
+                }
+            }
+            if (page == "input") {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Move60Button(
+                        onClick = { discardDraft() }, primary = false,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("routive_cardio_cancel_${e.id}")
+                    ) { Text("취소") }
+                    Move60Button(
+                        onClick = {
+                            val typed = c.metrics.associateWith { values[it.key].orEmpty() }
+                            when (val result = vm.saveCardioInput(e.name, typed)) {
+                                is CardioSaveResult.Saved -> discardDraft()
+                                is CardioSaveResult.Rejected -> saveError = when (result.reason) {
+                                    CardioSaveResult.Reason.NO_VALUE -> "저장하려면 값을 하나 이상 입력해 주세요."
+                                    CardioSaveResult.Reason.INVALID_VALUE -> "0 이상의 올바른 숫자를 입력해 주세요."
+                                    CardioSaveResult.Reason.NOT_CARDIO_STAGE -> "유산소 단계에서만 입력할 수 있어요."
+                                    else -> "저장하지 못했어요. 다시 시도해 주세요."
                                 }
-                            },
-                            primary = true, enabled = validToSave,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("routive_cardio_save_${e.id}")
-                        ) { Text("기록") }
-                    }
+                            }
+                        },
+                        primary = true, enabled = validToSave,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("routive_cardio_save_${e.id}")
+                    ) { Text("기록") }
                 }
             }
         }
