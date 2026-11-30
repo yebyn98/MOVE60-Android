@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -120,6 +122,7 @@ class ComposeCardioInputTest {
             field.assertTextContains(invalid, substring = true)
             save.assertIsNotEnabled()
             waitTag("routive_cardio_error_$elliptical")
+            if (invalid == "12a") captureScreen("compose-cardio-6-sheet-invalid-12a.png")
             assertTrue("invalid user input must not be saved: $invalid", saved().isEmpty())
         }
 
@@ -153,9 +156,15 @@ class ComposeCardioInputTest {
         rule.onNodeWithTag("routive_cardio_input_$cycle").performScrollTo().performClick()
         waitTag("routive_cardio_sheet_$cycle")
         waitTag("routive_cardio_begin_$cycle")
+        rule.onNodeWithTag("routive_cardio_begin_$cycle").assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithTag("routive_cardio_unknown_$cycle").assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithTag("routive_cardio_skip_$cycle").assertHeightIsAtLeast(48.dp)
+        captureScreen("compose-cardio-7-sheet-first-unrecorded.png")
         assertTrue("blank input is not zero", !has("routive_cardio_field_${cycle}_level"))
         rule.onNodeWithTag("routive_cardio_unknown_$cycle").performClick()
         waitTag("routive_cardio_unknown_continue_$cycle")
+        rule.onNodeWithTag("routive_cardio_unknown_continue_$cycle").assertHeightIsAtLeast(48.dp)
+        captureScreen("compose-cardio-8-sheet-model-unknown.png")
         rule.onNodeWithTag("routive_cardio_skip_$cycle").performClick()
         rule.waitUntil(5_000) { !has("routive_cardio_sheet_$cycle") }
         assertTrue(saved().isEmpty())
@@ -172,6 +181,10 @@ class ComposeCardioInputTest {
         assertTrue(has("routive_cardio_field_${elliptical}_level"))
         assertTrue(has("routive_cardio_field_${elliptical}_incline"))
         captureScreen("compose-cardio-2-sheet-empty.png")
+        rule.onNodeWithTag("routive_cardio_field_${elliptical}_level").assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithTag("routive_cardio_field_${elliptical}_incline").assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithTag("routive_cardio_cancel_$elliptical").assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithTag("routive_cardio_save_$elliptical").assertHeightIsAtLeast(48.dp)
         rule.onNodeWithTag("routive_cardio_save_$elliptical").assertIsNotEnabled()
         assertTrue(saved().isEmpty())
         captureScreen("compose-cardio-3-sheet-empty-disabled.png")
@@ -187,7 +200,7 @@ class ComposeCardioInputTest {
         rule.onNodeWithTag("routive_cardio_field_${elliptical}_level").performTextInput("5")
         rule.onNodeWithTag("routive_cardio_field_${elliptical}_incline").performTextInput("2")
         captureScreen("compose-cardio-4-sheet-filled.png")
-        rule.onNodeWithTag("routive_cardio_save_$elliptical").assertIsEnabled().performClick()
+        rule.onNodeWithTag("routive_cardio_save_$elliptical").assertIsDisplayed().assertIsEnabled().performClick()
         rule.waitUntil(5_000) { !has("routive_cardio_sheet_$elliptical") }
         waitTag("routive_cardio_entry_${elliptical}_0")
         rule.onNodeWithTag("routive_cardio_entry_${elliptical}_0").performScrollTo().assertIsDisplayed()
