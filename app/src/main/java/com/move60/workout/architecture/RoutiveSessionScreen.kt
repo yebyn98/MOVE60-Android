@@ -335,8 +335,7 @@ private fun CardioInputSheet(
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.testTag("routive_cardio_error_${e.id}"))
                     }
-
-                }
+            }
             }
             if (page == "input") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -364,7 +363,6 @@ private fun CardioInputSheet(
             }
         }
     }
-}
 
 @Composable
 private fun StrengthExercise(e: RoutiveExerciseUi, vm: RoutiveSessionViewModel, setError: RoutiveSetError?) {
