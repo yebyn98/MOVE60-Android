@@ -363,6 +363,7 @@ private fun CardioInputSheet(
             }
         }
     }
+}
 
 @Composable
 private fun StrengthExercise(e: RoutiveExerciseUi, vm: RoutiveSessionViewModel, setError: RoutiveSetError?) {
