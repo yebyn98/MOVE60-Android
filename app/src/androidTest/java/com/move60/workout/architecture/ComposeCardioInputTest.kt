@@ -2,13 +2,19 @@ package com.move60.workout.architecture
 
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -32,7 +38,7 @@ class ComposeCardioInputTest {
     private val elliptical = WorkoutData.CARDIO_SECOND
     private val cycle = WorkoutData.CARDIO_FIRST
 
-    /** A dialog is a second window, so it is captured from the real screen. */
+    /** Capture the rendered Compose bottom sheet rather than a Figma image. */
     private fun captureScreen(name: String) {
         rule.waitForIdle(); Thread.sleep(500)
         val image = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
@@ -90,6 +96,55 @@ class ComposeCardioInputTest {
 
     private fun saved() = RoutiveSessionStore(context).active()!!.cardioInputs
 
+    /** First-time instructions are shown only once per machine and session. */
+    private fun openEntry(equipment: String) {
+        rule.onNodeWithTag("routive_cardio_input_$equipment").performScrollTo().performClick()
+        waitTag("routive_cardio_sheet_$equipment")
+        if (has("routive_cardio_begin_$equipment")) {
+            rule.onNodeWithTag("routive_cardio_begin_$equipment").performClick()
+        }
+        waitTag("routive_cardio_field_${equipment}_level")
+    }
+
+
+
+    @Test fun invalidCardioTextIsNotSilentlyConvertedBeforeValidation() {
+        val id = prepareRoutine()
+        startAndGoToCardio(id)
+        openEntry(elliptical)
+        val field = rule.onNodeWithTag("routive_cardio_field_${elliptical}_level")
+        val save = rule.onNodeWithTag("routive_cardio_save_$elliptical")
+
+        // The user's raw text must stay visible. Invalid values disable Save; nothing gets stored.
+        for (invalid in listOf("12a", "-1", "5kg")) {
+            field.performTextClearance()
+            field.performTextInput(invalid)
+            field.assertTextContains(invalid, substring = true)
+            save.assertIsNotEnabled()
+            waitTag("routive_cardio_error_$elliptical")
+            if (invalid == "12a") captureScreen("compose-cardio-6-sheet-invalid-12a.png")
+            assertTrue("invalid user input must not be saved: $invalid", saved().isEmpty())
+        }
+
+        // The domain parser allows a decimal comma. It must not become 15.
+        field.performTextClearance()
+        field.performTextInput("1,5")
+        field.assertTextContains("1,5", substring = true)
+        save.assertIsEnabled().performClick()
+        rule.waitUntil(5_000) { !has("routive_cardio_sheet_$elliptical") }
+        assertEquals("1,5", saved().single().valueText)
+
+        // Subsequent entries open the direct form and distinguish explicitly entered 0 from not recorded.
+        openEntry(elliptical)
+        val reopened = rule.onNodeWithTag("routive_cardio_field_${elliptical}_level")
+        reopened.performTextInput("0")
+        reopened.assertTextContains("0", substring = true)
+        rule.onNodeWithTag("routive_cardio_save_$elliptical").assertIsEnabled().performClick()
+        rule.waitUntil(5_000) { !has("routive_cardio_sheet_$elliptical") }
+        assertEquals(listOf("1,5", "0"), saved().filter { it.metricKey == "level" }.map { it.valueText })
+        RoutiveSessionStore(context).let { s -> if (s.active()?.over == false) s.endEarly() }
+    }
+
     @Test fun theUserSavesMachineValuesAndCancelOrInvalidInputStoresNothing() {
         val id = prepareRoutine()
         startAndGoToCardio(id)
@@ -97,38 +152,56 @@ class ComposeCardioInputTest {
         rule.onNodeWithTag("routive_cardio_hint_$elliptical").performScrollTo().assertIsDisplayed()
         captureScreen("compose-cardio-1-stage.png")
 
-        // The elliptical asks for level AND incline; the cycle only for level.
+        // The first unrecorded machine starts with the introductory state; model ID is optional.
         rule.onNodeWithTag("routive_cardio_input_$cycle").performScrollTo().performClick()
-        waitTag("routive_cardio_dialog_$cycle")
-        assertTrue(has("routive_cardio_field_${cycle}_level")); assertTrue("a cycle has no incline", !has("routive_cardio_field_${cycle}_incline"))
-        rule.onNodeWithTag("routive_cardio_cancel_$cycle").performClick()
-        rule.waitUntil(5_000) { !has("routive_cardio_dialog_$cycle") }
-
-        rule.onNodeWithTag("routive_cardio_input_$elliptical").performScrollTo().performClick()
-        waitTag("routive_cardio_dialog_$elliptical")
-        assertTrue(has("routive_cardio_field_${elliptical}_level")); assertTrue(has("routive_cardio_field_${elliptical}_incline"))
-        captureScreen("compose-cardio-2-dialog-empty.png")
-
-        // Nothing typed -> refused with a message, dialog stays, nothing stored.
-        rule.onNodeWithTag("routive_cardio_save_$elliptical").performClick()
-        waitTag("routive_cardio_error_$elliptical")
+        waitTag("routive_cardio_sheet_$cycle")
+        waitTag("routive_cardio_begin_$cycle")
+        rule.onNodeWithTag("routive_cardio_begin_$cycle").assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithTag("routive_cardio_unknown_$cycle").assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithTag("routive_cardio_skip_$cycle").assertHeightIsAtLeast(48.dp)
+        captureScreen("compose-cardio-7-sheet-first-unrecorded.png")
+        assertTrue("blank input is not zero", !has("routive_cardio_field_${cycle}_level"))
+        rule.onNodeWithTag("routive_cardio_unknown_$cycle").performClick()
+        waitTag("routive_cardio_unknown_continue_$cycle")
+        rule.onNodeWithTag("routive_cardio_unknown_continue_$cycle").assertHeightIsAtLeast(48.dp)
+        captureScreen("compose-cardio-8-sheet-model-unknown.png")
+        rule.onNodeWithTag("routive_cardio_skip_$cycle").performClick()
+        rule.waitUntil(5_000) { !has("routive_cardio_sheet_$cycle") }
         assertTrue(saved().isEmpty())
-        captureScreen("compose-cardio-3-dialog-error.png")
 
-        // Typing then cancelling stores nothing.
+        // The introduction does not repeat in the same session. Cycle has one supported value only.
+        openEntry(cycle)
+        assertTrue(has("routive_cardio_field_${cycle}_level"))
+        assertTrue("a cycle has no incline", !has("routive_cardio_field_${cycle}_incline"))
+        rule.onNodeWithTag("routive_cardio_cancel_$cycle").performClick()
+        rule.waitUntil(5_000) { !has("routive_cardio_sheet_$cycle") }
+
+        // Elliptical has optional level/incline; a blank form cannot create a fake zero.
+        openEntry(elliptical)
+        assertTrue(has("routive_cardio_field_${elliptical}_level"))
+        assertTrue(has("routive_cardio_field_${elliptical}_incline"))
+        captureScreen("compose-cardio-2-sheet-empty.png")
+        rule.onNodeWithTag("routive_cardio_field_${elliptical}_level").assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithTag("routive_cardio_field_${elliptical}_incline").assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithTag("routive_cardio_cancel_$elliptical").assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithTag("routive_cardio_save_$elliptical").assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithTag("routive_cardio_save_$elliptical").assertIsNotEnabled()
+        assertTrue(saved().isEmpty())
+        captureScreen("compose-cardio-3-sheet-empty-disabled.png")
+
+        // Typing and cancelling must not persist the draft.
         rule.onNodeWithTag("routive_cardio_field_${elliptical}_level").performTextInput("9")
         rule.onNodeWithTag("routive_cardio_cancel_$elliptical").performClick()
-        rule.waitUntil(5_000) { !has("routive_cardio_dialog_$elliptical") }
+        rule.waitUntil(5_000) { !has("routive_cardio_sheet_$elliptical") }
         assertTrue("cancel must not store anything", saved().isEmpty())
 
-        // A real save: level 5, incline 2.
-        rule.onNodeWithTag("routive_cardio_input_$elliptical").performScrollTo().performClick()
-        waitTag("routive_cardio_dialog_$elliptical")
+        // Explicit save, level 5 and incline 2.
+        openEntry(elliptical)
         rule.onNodeWithTag("routive_cardio_field_${elliptical}_level").performTextInput("5")
         rule.onNodeWithTag("routive_cardio_field_${elliptical}_incline").performTextInput("2")
-        captureScreen("compose-cardio-4-dialog-filled.png")
-        rule.onNodeWithTag("routive_cardio_save_$elliptical").performClick()
-        rule.waitUntil(5_000) { !has("routive_cardio_dialog_$elliptical") }
+        captureScreen("compose-cardio-4-sheet-filled.png")
+        rule.onNodeWithTag("routive_cardio_save_$elliptical").assertIsDisplayed().assertIsEnabled().performClick()
+        rule.waitUntil(5_000) { !has("routive_cardio_sheet_$elliptical") }
         waitTag("routive_cardio_entry_${elliptical}_0")
         rule.onNodeWithTag("routive_cardio_entry_${elliptical}_0").performScrollTo().assertIsDisplayed()
         captureScreen("compose-cardio-5-saved.png")

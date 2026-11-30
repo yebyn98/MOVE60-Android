@@ -9,13 +9,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -30,11 +34,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.move60.workout.domain.StageKind
+import com.move60.workout.domain.CardioMetrics
 import com.move60.workout.domain.StageReadiness
 import com.move60.workout.ui.Move60Button
 import com.move60.workout.ui.Move60Card
@@ -199,6 +205,8 @@ private fun readinessHint(r: StageReadiness, isLast: Boolean): String? {
 private fun StageExercise(e: RoutiveExerciseUi, vm: RoutiveSessionViewModel) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     var sheet by rememberSaveable(e.id) { mutableStateOf(false) }
+    var introSeen by rememberSaveable(e.id) { mutableStateOf(false) }
+    var introForThisOpen by rememberSaveable(e.id) { mutableStateOf(false) }
     Move60Card(Modifier.testTag("routive_exercise_${e.id}")) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(e.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -211,49 +219,151 @@ private fun StageExercise(e: RoutiveExerciseUi, vm: RoutiveSessionViewModel) {
                 Text("${formatMmSs(it.atStageSeconds.toLong())} 시점 · ${it.text}", style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.testTag("routive_cardio_entry_${e.id}_${it.inputIndex}"))
             }
-            Move60Button(onClick = { sheet = true }, primary = false, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("routive_cardio_input_${e.id}")) { Text("기구 수치 입력") }
-            if (sheet) CardioInputDialog(e, c, vm, onClose = { sheet = false })
+            Move60Button(onClick = {
+                introForThisOpen = !introSeen && c.entries.isEmpty()
+                introSeen = true
+                sheet = true
+            }, primary = false, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("routive_cardio_input_${e.id}")) { Text("기구 수치 입력") }
+            if (sheet) CardioInputSheet(e, c, vm, showIntro = introForThisOpen, onClose = { sheet = false })
         }
     }
 }
 
-/** Asks only for the values this machine has. Saving needs at least one number; cancelling stores nothing. */
+/**
+ * P06 Figma 05-B0/B1/B2/B3: first unrecorded / unverified model / direct input / invalid text.
+ * No model-derived limits or fake zeroes. The actual save remains the existing domain operation.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CardioInputDialog(e: RoutiveExerciseUi, c: RoutiveCardioUi, vm: RoutiveSessionViewModel, onClose: () -> Unit) {
+private fun CardioInputSheet(
+    e: RoutiveExerciseUi,
+    c: RoutiveCardioUi,
+    vm: RoutiveSessionViewModel,
+    showIntro: Boolean,
+    onClose: () -> Unit
+) {
+    var page by rememberSaveable(e.id) { mutableStateOf(if (showIntro) "intro" else "input") }
     var values by rememberSaveable(e.id) { mutableStateOf(c.metrics.associate { it.key to "" }) }
-    var error by rememberSaveable(e.id) { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = onClose,
-        modifier = Modifier.testTag("routive_cardio_dialog_${e.id}"),
-        title = { Text("${e.name} 수치 입력") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("지금 기구 화면에 보이는 값을 그대로 입력해 주세요. 입력하지 않은 항목은 기록하지 않아요.", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                c.metrics.forEach { m ->
-                    OutlinedTextField(values[m.key].orEmpty(), { v -> values = values + (m.key to v.filter { ch -> ch.isDigit() || ch == '.' }.take(6)); error = null },
-                        singleLine = true, label = { Text(m.label) }, isError = error != null,
-                        modifier = Modifier.fillMaxWidth().testTag("routive_cardio_field_${e.id}_${m.key}"))
+    var saveError by rememberSaveable(e.id) { mutableStateOf<String?>(null) }
+
+    fun discardDraft() {
+        values = c.metrics.associate { it.key to "" }
+        saveError = null
+        onClose()
+    }
+
+    val hasValue = c.metrics.any { values[it.key].orEmpty().isNotBlank() }
+    val hasInvalid = c.metrics.any { m ->
+        val typed = values[m.key].orEmpty()
+        typed.isNotBlank() && CardioMetrics.parseWithin(typed, c.equipmentKey, m) == null
+    }
+    val validToSave = hasValue && !hasInvalid
+
+    ModalBottomSheet(
+        onDismissRequest = { discardDraft() },
+        modifier = Modifier.testTag("routive_cardio_sheet_${e.id}")
+    ) {
+        // Keep Save/Cancel visible above the IME. Only the form fields scroll.
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+            when (page) {
+                "intro" -> {
+                    Text("기구 수치 기록", style = MaterialTheme.typography.titleLarge)
+                    Text("아직 기록한 기구 수치가 없어요.", style = MaterialTheme.typography.bodyMedium)
+                    Text("입력하지 않은 수치는 0으로 저장되지 않아요.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Move60Button(
+                        onClick = { page = "input" }, primary = true,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("routive_cardio_begin_${e.id}")
+                    ) { Text("확인한 수치 입력하기") }
+                    Move60Button(
+                        onClick = { page = "unknown" }, primary = false,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("routive_cardio_unknown_${e.id}")
+                    ) { Text("기구 모델을 모르겠어요") }
+                    Move60Button(
+                        onClick = { discardDraft() }, primary = false,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("routive_cardio_skip_${e.id}")
+                    ) { Text("기록 없이 계속") }
                 }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("routive_cardio_error_${e.id}")) }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val typed = c.metrics.associateWith { values[it.key].orEmpty() }
-                when (val r = vm.saveCardioInput(e.name, typed)) {
-                    is CardioSaveResult.Saved -> onClose()
-                    is CardioSaveResult.Rejected -> error = when (r.reason) {
-                        CardioSaveResult.Reason.NO_VALUE -> "저장하려면 값을 하나 이상 입력해 주세요."
-                        CardioSaveResult.Reason.INVALID_VALUE -> "기구에서 쓸 수 있는 범위의 숫자로 입력해 주세요."
-                        CardioSaveResult.Reason.NOT_CARDIO_STAGE -> "유산소 단계에서만 입력할 수 있어요."
-                        else -> "저장하지 못했어요. 다시 시도해 주세요."
+                "unknown" -> {
+                    Text("기구 모델 미확인", style = MaterialTheme.typography.titleLarge)
+                    Text("콘솔에 표시된 항목과 단위를 확인해 주세요.",
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text("확인하지 않은 값은 입력하거나 추정하지 않아도 돼요.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Move60Button(
+                        onClick = { page = "input" }, primary = true,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("routive_cardio_unknown_continue_${e.id}")
+                    ) { Text("콘솔 확인 후 입력") }
+                    Move60Button(
+                        onClick = { discardDraft() }, primary = false,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("routive_cardio_skip_${e.id}")
+                    ) { Text("기록 없이 계속") }
+                }
+                else -> {
+                    Text("${e.name} 수치 입력", style = MaterialTheme.typography.titleLarge)
+                    Text("콘솔에서 확인한 숫자만 입력해 주세요. 입력하지 않은 항목은 미기록으로 남아요.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    c.metrics.forEach { m ->
+                        OutlinedTextField(
+                            value = values[m.key].orEmpty(),
+                            onValueChange = { typed ->
+                                // Preserve the raw value: '12a' must never silently become 12.
+                                values = values + (m.key to typed)
+                                saveError = null
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            label = { Text(m.label) },
+                            isError = values[m.key].orEmpty().let {
+                                it.isNotBlank() && CardioMetrics.parseWithin(it, c.equipmentKey, m) == null
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .testTag("routive_cardio_field_${e.id}_${m.key}")
+                        )
+                    }
+                    val visibleError = if (hasInvalid) "숫자 형식이 올바르지 않습니다." else saveError
+                    visibleError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("routive_cardio_error_${e.id}"))
                     }
                 }
-            }, modifier = Modifier.heightIn(min = 48.dp).testTag("routive_cardio_save_${e.id}")) { Text("저장") }
-        },
-        dismissButton = { TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp).testTag("routive_cardio_cancel_${e.id}")) { Text("취소") } }
-    )
+            }
+            }
+            if (page == "input") {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Move60Button(
+                        onClick = { discardDraft() }, primary = false,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("routive_cardio_cancel_${e.id}")
+                    ) { Text("취소") }
+                    Move60Button(
+                        onClick = {
+                            val typed = c.metrics.associateWith { values[it.key].orEmpty() }
+                            when (val result = vm.saveCardioInput(e.name, typed)) {
+                                is CardioSaveResult.Saved -> discardDraft()
+                                is CardioSaveResult.Rejected -> saveError = when (result.reason) {
+                                    CardioSaveResult.Reason.NO_VALUE -> "저장하려면 값을 하나 이상 입력해 주세요."
+                                    CardioSaveResult.Reason.INVALID_VALUE -> "0 이상의 올바른 숫자를 입력해 주세요."
+                                    CardioSaveResult.Reason.NOT_CARDIO_STAGE -> "유산소 단계에서만 입력할 수 있어요."
+                                    else -> "저장하지 못했어요. 다시 시도해 주세요."
+                                }
+                            }
+                        },
+                        primary = true, enabled = validToSave,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("routive_cardio_save_${e.id}")
+                    ) { Text("기록") }
+                }
+            }
+        }
+    }
 }
 
 @Composable
